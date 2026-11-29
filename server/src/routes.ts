@@ -127,7 +127,7 @@ gameRouter.get('/admin/dashboard', adminAuth, async (req, res, next) => {
       users: users.rows.map(u => ({ ...u, telegram_id: String(u.telegram_id), points: Number(u.points), taps: Number(u.taps), energy: Number(u.energy) })),
       ledger: ledger.rows.map(l => ({ ...l, telegram_id: String(l.telegram_id), delta: Number(l.delta) })),
       withdrawals: withdrawals.rows.map(w => ({ ...w, telegram_id: String(w.telegram_id), points: Number(w.points) })),
-      cryptoWithdrawals: cryptoWithdrawals.rows.map(w => ({ ...w, telegram_id: String(w.telegram_id), amount: String(w.amount), fee: w.asset === 'ETH' ? '0.02' : '0', txHash: w.tx_hash })),
+      cryptoWithdrawals: cryptoWithdrawals.rows.map(w => ({ ...w, telegram_id: String(w.telegram_id), amount: String(w.amount), fee: w.asset === 'ETH' ? '0.05' : '0', txHash: w.tx_hash })),
       settings: { ethereumTreasuryAddress: activeDepositAddress(depositAddresses, depositRotation.slot), ethereumDepositAddresses: depositAddresses, ethereumDepositQr: null, depositRotationAt: depositRotation.nextAt, network: 'Ethereum Mainnet', rotationMinutes: 30 }
     });
   } catch (e) { next(e); }
