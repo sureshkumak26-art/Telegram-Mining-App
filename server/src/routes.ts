@@ -112,7 +112,7 @@ gameRouter.get('/admin/dashboard', adminAuth, async (req, res, next) => {
   try {
     if (!requireAdmin(req, res)) return;
     const [stats, users, ledger, withdrawals, cryptoWithdrawals, cryptoStats] = await Promise.all([
-      pool.query(`SELECT COUNT(*)::int AS total_users, COALESCE(SUM(points),0)::numeric(14,2) AS total_points, COALESCE(SUM(taps),0)::bigint AS total_taps, COUNT(*) FILTER (WHERE updated_at > NOW()-INTERVAL '24 hours')::int AS active_24h FROM users`),
+      pool.query(`SELECT COUNT(*)::int AS total_users, COALESCE(SUM(points),0)::numeric(14,3) AS total_points, COALESCE(SUM(taps),0)::bigint AS total_taps, COUNT(*) FILTER (WHERE updated_at > NOW()-INTERVAL '24 hours')::int AS active_24h FROM users`),
       pool.query(`SELECT telegram_id, first_name, username, points, energy, taps, created_at, updated_at FROM users ORDER BY updated_at DESC LIMIT 100`),
       pool.query(`SELECT id, telegram_id, delta, reason, created_at FROM ledger ORDER BY created_at DESC LIMIT 50`),
       pool.query(`SELECT id, telegram_id, points, payout_method, payout_details, status, created_at FROM withdrawals WHERE status='pending' ORDER BY created_at ASC LIMIT 100`),
