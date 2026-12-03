@@ -23,7 +23,30 @@ export default function App() {
   if (window.location.pathname === '/admin') return <Admin />;
   const initData = telegram?.initData || '';
   const [profileReady, setProfileReady] = useState(!initData);
+  const [profileLoadError, setProfileLoadError] = useState(false);
+  const [profileRetry, setProfileRetry] = useState(0);
   const [profile, setProfile] = useState<Profile>(() => {
+    if (initData) {
+      // Use only a user-scoped, previously server-confirmed profile for instant display.
+      // The authenticated /api/me response below remains authoritative before mining is enabled.
+      try {
+        const userId = String(telegram?.initDataUnsafe?.user?.id || '');
+        const cached = userId ? localStorage.getItem('hyperliquid-profile-' + userId) : null;
+        if (cached) {
+          const parsed: unknown = JSON.parse(cached);
+          if (parsed !== null && typeof parsed === 'object' &&
+              'id' in parsed && parsed.id === userId &&
+              'points' in parsed && typeof parsed.points === 'number' &&
+              'energy' in parsed && typeof parsed.energy === 'number' &&
+              'taps' in parsed && typeof parsed.taps === 'number') {
+            const saved = parsed as Profile;
+            return { ...saved, maxEnergy: 1000, energy: Math.min(1000, Math.max(0, saved.energy)) };
+          }
+        }
+      } catch {
+        // Ignore stale or unavailable cached profile data.
+      }
+    }
     if (!initData) {
       try {
         const saved = localStorage.getItem('hyperliquid-preview-profile');
@@ -97,15 +120,47 @@ export default function App() {
     let active = true;
     if (!initData) {
       setProfileReady(true);
+      setProfileLoadError(false);
       setNotice('Preview mode · progress is saved in this browser only. Open inside Telegram to use your server balance.');
       return () => { active = false; };
     }
     setProfileReady(false);
-    request('/api/me', initData)
-      .then((d) => { if (active) { setProfile(d.profile); setProfileReady(true); } })
-      .catch((e) => { if (active) setNotice(e.message); });
-    return () => { active = false; };
-  }, [initData]);
+    setProfileLoadError(false);
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 10000);
+    request('/api/me', initData, { signal: controller.signal })
+      .then((d) => {
+        if (active) {
+          setProfile(d.profile);
+          setProfileReady(true);
+          setProfileLoadError(false);
+          setNotice('');
+        }
+      })
+      .catch((e) => {
+        if (active) {
+          setProfileLoadError(true);
+          setNotice(e instanceof Error && e.name === 'AbortError'
+            ? 'Balance sync timed out. Check your connection and retry.'
+            : (e instanceof Error ? e.message : 'Could not load your balance. Please retry.'));
+        }
+      })
+      .finally(() => window.clearTimeout(timeout));
+    return () => { active = false; window.clearTimeout(timeout); controller.abort(); };
+  }, [initData, profileRetry]);
+
+  // Keep a per-Telegram-user cache after the server has confirmed the profile.
+  // Cached values are for instant display only; they never authorize mining.
+  useEffect(() => {
+    if (!initData || !profileReady) return;
+    const userId = String(telegram?.initDataUnsafe?.user?.id || '');
+    if (!userId || profile.id !== userId) return;
+    try {
+      localStorage.setItem('hyperliquid-profile-' + userId, JSON.stringify(profile));
+    } catch {
+      // Cache is optional; the live server balance remains authoritative.
+    }
+  }, [initData, profile, profileReady]);
 
   // Reconcile the visible balance with the database whenever the Mini App resumes.
   // Do not refresh during an in-flight or queued tap batch, which could overwrite optimistic taps.
@@ -292,7 +347,7 @@ export default function App() {
         <section className="user-strip"><div className="user-avatar">{profile.avatarUrl ? <img src={profile.avatarUrl} alt="" /> : (profile.firstName[0] || 'M').toUpperCase()}</div><div className="user-name"><strong>{profile.firstName}</strong><small>{profile.username ? '@'+profile.username : 'Telegram Miner'}</small></div><button className="wallet-chip points-chip" aria-label="Open ETH wallet" aria-haspopup="dialog" onClick={() => setWalletOpen(true)}>Ξ <span>ETH WALLET<br/><b>{ethBalance} ETH</b></span> ›</button></section>
         <section className="tap-balance"><div className="balance-number">{profile.points.toLocaleString(undefined, { minimumFractionDigits: 3, maximumFractionDigits: 3 })} <span>HYPERLIQUID</span></div><div className="balance-usd">{hypePrice === null ? "Loading live USD value…" : `≈ ${(profile.points * hypePrice).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD`}</div><div className="balance-rate">{hypePrice === null ? "Live HYPE price unavailable" : `Live HYPE price: ${hypePrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })} USD · updates every 60 sec`}</div></section>
         <section className="coin-stage" role="button" tabIndex={0} aria-label="Tap the Hyperliquid mining coin to earn 0.008 points" onClick={tap} onKeyDown={e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); tap(); } }}><div className="coin-glow"/><div className="coin-ring"><div className="coin-inner"><div className="logo-symbol"><i/><i/><i/><i/></div></div></div><div key={tapAnimation} className={`tap-plus${tapAnimation > 0 ? ' animate' : ''}`}>+0.008</div></section>
-        <button type="button" className="tap-cta" onClick={tap} onPointerDown={event => { if (event.pointerType === 'touch') event.preventDefault(); }} disabled={!profileReady || profile.energy < 1}>{!profileReady ? 'Loading balance…' : profile.energy < 1 ? '⏳  Resetting…' : busy ? '✦  Tap to mine · syncing' : '✦  Tap to mine'}</button>
+        <button type="button" className="tap-cta" onClick={() => { if (profileLoadError) setProfileRetry(n => n + 1); else tap(); }} onPointerDown={event => { if (event.pointerType === 'touch') event.preventDefault(); }} disabled={(!profileReady && !profileLoadError) || (profileReady && profile.energy < 1)}>{profileLoadError ? '↻  Retry balance sync' : !profileReady ? 'Syncing balance…' : profile.energy < 1 ? '⏳  Resetting…' : busy ? '✦  Tap to mine · syncing' : '✦  Tap to mine'}</button>
         <section className="meters"><div className="meter"><span>⚡</span><b>{profile.energy}/{profile.maxEnergy}</b><small>TAPS LEFT</small></div><div className="meter"><span>⌛</span><b>{profile.energy === 0 ? resetCountdown : 'READY'}</b><small>RESET TIMER (H:M:S)</small></div></section>
         {profile.energy === 0 && <p className="fine-print">Tap limit reached. Energy refills when the countdown reaches 00:00:00.</p>}
         <div className="energy-track"><div style={{width:`${Math.min(100,profile.energy/Math.max(1,profile.maxEnergy)*100)}%`}}/></div>
