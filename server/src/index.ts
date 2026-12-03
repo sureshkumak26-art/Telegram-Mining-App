@@ -49,12 +49,33 @@ app.get('/health', async (_req, res) => { try { await pool.query('SELECT 1'); re
 app.get('/api/me', telegramAuth, async (req, res, next) => {
   try {
     const tg = getTelegramUser(req);
-    await pool.query(`INSERT INTO users(telegram_id, first_name, username, photo_url) VALUES($1,$2,$3,$4) ON CONFLICT(telegram_id) DO UPDATE SET first_name=EXCLUDED.first_name, username=EXCLUDED.username, photo_url=EXCLUDED.photo_url, updated_at=NOW()`, [tg.id, tg.first_name.slice(0,100), tg.username?.slice(0,100) || null, tg.photo_url || null]);
-    await applyReferral(tg.id, req.header('x-telegram-init-data') || '');
-    // Repair legacy depleted accounts that have no reset timestamp, otherwise the UI stays at 00:00:00 forever.
-    await pool.query(`UPDATE users SET energy_reset_at=NOW()+INTERVAL '5 hours', updated_at=NOW() WHERE telegram_id=$1 AND energy=0 AND energy_reset_at IS NULL`, [tg.id]);
-    await pool.query(`UPDATE users SET energy=1000, energy_reset_at=NULL, updated_at=NOW() WHERE telegram_id=$1 AND energy=0 AND energy_reset_at IS NOT NULL AND energy_reset_at<=NOW()`, [tg.id]);
-    const profile = await pool.query(`SELECT telegram_id, first_name, username, photo_url, points, energy, taps, energy_reset_at FROM users WHERE telegram_id=$1`, [tg.id]);
+    // Keep the common profile sync to one database round-trip. Previously this
+    // endpoint performed an upsert, referral-setting lookup, two energy updates,
+    // and a final SELECT sequentially, which amplified cold database latency.
+    const profile = await pool.query(`
+      INSERT INTO users(telegram_id, first_name, username, photo_url)
+      VALUES($1,$2,$3,$4)
+      ON CONFLICT(telegram_id) DO UPDATE SET
+        first_name=EXCLUDED.first_name,
+        username=EXCLUDED.username,
+        photo_url=EXCLUDED.photo_url,
+        energy=CASE
+          WHEN users.energy=0 AND users.energy_reset_at IS NOT NULL AND users.energy_reset_at<=NOW() THEN 1000
+          ELSE users.energy
+        END,
+        energy_reset_at=CASE
+          WHEN users.energy=0 AND users.energy_reset_at IS NULL THEN NOW()+INTERVAL '5 hours'
+          WHEN users.energy=0 AND users.energy_reset_at IS NOT NULL AND users.energy_reset_at<=NOW() THEN NULL
+          ELSE users.energy_reset_at
+        END,
+        updated_at=NOW()
+      RETURNING telegram_id, first_name, username, photo_url, points, energy, taps, energy_reset_at
+    `, [tg.id, tg.first_name.slice(0,100), tg.username?.slice(0,100) || null, tg.photo_url || null]);
+    const initData = req.header('x-telegram-init-data') || '';
+    if (/start_param=ref_%?\d+/i.test(initData) || new URLSearchParams(initData).get('start_param')?.startsWith('ref_')) {
+      await applyReferral(tg.id, initData);
+    }
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ profile: toProfile(profile.rows[0]) });
   } catch (e) { next(e); }
 });
