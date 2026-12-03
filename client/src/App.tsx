@@ -118,7 +118,7 @@ export default function App() {
   const [refCopied, setRefCopied] = useState(false);
   const isTelegram = Boolean(initData);
   const [botUsername, setBotUsername] = useState(import.meta.env.VITE_TELEGRAM_BOT_USERNAME || '');
-  const referralLink = botUsername ? `https://t.me/${botUsername}?start=ref_${profile.id}` : '';
+  const referralLink = botUsername ? `https://t.me/${botUsername}?startapp=ref_${profile.id}` : '';
 
   useEffect(() => {
     let active = true;
