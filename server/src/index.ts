@@ -52,7 +52,7 @@ app.get('/api/me', telegramAuth, async (req, res, next) => {
     // Keep the common profile sync to one database round-trip. Previously this
     // endpoint performed an upsert, referral-setting lookup, two energy updates,
     // and a final SELECT sequentially, which amplified cold database latency.
-    const profile = await pool.query(`
+    let profile = await pool.query(`
       INSERT INTO users(telegram_id, first_name, username, photo_url)
       VALUES($1,$2,$3,$4)
       ON CONFLICT(telegram_id) DO UPDATE SET
@@ -72,8 +72,13 @@ app.get('/api/me', telegramAuth, async (req, res, next) => {
       RETURNING telegram_id, first_name, username, photo_url, points, energy, taps, energy_reset_at
     `, [tg.id, tg.first_name.slice(0,100), tg.username?.slice(0,100) || null, tg.photo_url || null]);
     const initData = req.header('x-telegram-init-data') || '';
-    if (/start_param=ref_%?\d+/i.test(initData) || new URLSearchParams(initData).get('start_param')?.startsWith('ref_')) {
+    if (new URLSearchParams(initData).get('start_param')?.startsWith('ref_')) {
       await applyReferral(tg.id, initData);
+      // Only referral launches need the extra read to include the credited reward.
+      profile = await pool.query(
+        'SELECT telegram_id, first_name, username, photo_url, points, energy, taps, energy_reset_at FROM users WHERE telegram_id=$1',
+        [tg.id]
+      );
     }
     res.setHeader('Cache-Control', 'no-store');
     res.json({ profile: toProfile(profile.rows[0]) });
