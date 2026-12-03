@@ -12,7 +12,11 @@ const telegram = (window as any).Telegram?.WebApp;
 async function request(path: string, initData: string, options: RequestInit = {}) {
   const res = await fetch(`${API}${path}`, { ...options, headers: { 'content-type': 'application/json', 'x-telegram-init-data': initData, ...options.headers } });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || 'Request failed');
+  if (!res.ok) {
+    const error = new Error(data.error || `Request failed (${res.status})`) as Error & { status?: number };
+    error.status = res.status;
+    throw error;
+  }
   return data;
 }
 function Icon({ name }: { name: string }) {
@@ -127,26 +131,55 @@ export default function App() {
     setProfileReady(false);
     setProfileLoadError(false);
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 10000);
-    request('/api/me', initData, { signal: controller.signal })
-      .then((d) => {
-        if (active) {
-          setProfile(d.profile);
-          setProfileReady(true);
-          setProfileLoadError(false);
-          setNotice('');
+
+    // Render's free service can take a while to wake after inactivity. Give the
+    // authenticated request enough time, then retry one transient failure once.
+    const syncProfile = async () => {
+      let lastError: unknown;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (controller.signal.aborted) return;
+        const attemptController = new AbortController();
+        const abortAttempt = () => attemptController.abort();
+        controller.signal.addEventListener('abort', abortAttempt, { once: true });
+        const timeout = window.setTimeout(() => attemptController.abort(), 65000);
+        try {
+          const data = await request('/api/me', initData, { signal: attemptController.signal });
+          if (active && !controller.signal.aborted) {
+            setProfile(data.profile);
+            setProfileReady(true);
+            setProfileLoadError(false);
+            setNotice('');
+          }
+          return;
+        } catch (error) {
+          lastError = error;
+          const status = (error as Error & { status?: number })?.status;
+          const retryable = status === undefined || [408, 425, 429, 500, 502, 503, 504].includes(status);
+          if (!retryable || attempt === 1 || controller.signal.aborted) break;
+        } finally {
+          window.clearTimeout(timeout);
+          controller.signal.removeEventListener('abort', abortAttempt);
         }
-      })
-      .catch((e) => {
-        if (active) {
-          setProfileLoadError(true);
-          setNotice(e instanceof Error && e.name === 'AbortError'
-            ? 'Balance sync timed out. Check your connection and retry.'
-            : (e instanceof Error ? e.message : 'Could not load your balance. Please retry.'));
-        }
-      })
-      .finally(() => window.clearTimeout(timeout));
-    return () => { active = false; window.clearTimeout(timeout); controller.abort(); };
+        await new Promise<void>(resolve => {
+          const finish = () => {
+            window.clearTimeout(retryDelay);
+            controller.signal.removeEventListener('abort', finish);
+            resolve();
+          };
+          const retryDelay = window.setTimeout(finish, 1500);
+          controller.signal.addEventListener('abort', finish, { once: true });
+        });
+      }
+      if (active && !controller.signal.aborted) {
+        setProfileLoadError(true);
+        setNotice(lastError instanceof Error && lastError.name === 'AbortError'
+          ? 'Balance sync is taking too long. Please retry in a moment.'
+          : (lastError instanceof Error ? lastError.message : 'Could not load your balance. Please retry.'));
+      }
+    };
+
+    void syncProfile();
+    return () => { active = false; controller.abort(); };
   }, [initData, profileRetry]);
 
   // Keep a per-Telegram-user cache after the server has confirmed the profile.
