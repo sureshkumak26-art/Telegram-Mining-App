@@ -143,6 +143,12 @@ export default function App() {
         controller.signal.addEventListener('abort', abortAttempt, { once: true });
         const timeout = window.setTimeout(() => attemptController.abort(), 65000);
         try {
+          // Wake a sleeping Render instance and verify its database connection
+          // before requesting the authenticated user profile.
+          const health = await fetch(`${API}/health`, { signal: attemptController.signal, cache: 'no-store' });
+          if (!health.ok) throw new Error(`API health check failed (${health.status})`);
+          const healthData = await health.json().catch(() => ({}));
+          if (healthData?.ok !== true) throw new Error('API database is not ready yet');
           const data = await request('/api/me', initData, { signal: attemptController.signal });
           if (active && !controller.signal.aborted) {
             setProfile(data.profile);
