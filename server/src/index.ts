@@ -23,6 +23,10 @@ async function applyReferral(telegramId: number, initData: string) {
 const app = express();
 const port = Number(process.env.PORT || 3001);
 app.disable('x-powered-by');
+// Render terminates TLS and forwards one trusted proxy hop. This lets
+// express-rate-limit distinguish real client IPs instead of grouping all
+// visitors under the platform proxy address.
+app.set('trust proxy', 1);
 app.use(helmet());
 const configuredOrigins = (process.env.CLIENT_ORIGIN || 'http://localhost:5173').split(',').map(s => s.trim()).filter(Boolean);
 app.use(cors({

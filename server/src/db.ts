@@ -1,14 +1,24 @@
 import pg from 'pg';
 const { Pool } = pg;
 if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is required');
+
+// Keep the pool conservative by default. Tune this per database connection
+// budget instead of multiplying a large pool across every API replica.
+function positiveInt(value: string | undefined, fallback: number, maximum: number) {
+  const parsed = Number(value);
+  return Number.isInteger(parsed) && parsed > 0 ? Math.min(parsed, maximum) : fallback;
+}
+const poolMax = positiveInt(process.env.DATABASE_POOL_MAX, 10, 50);
+const connectionTimeoutMillis = positiveInt(process.env.DATABASE_CONNECTION_TIMEOUT_MS, 10_000, 60_000);
+
 export const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
   ssl: process.env.NODE_ENV === 'production'
     ? { ca: process.env.DATABASE_SSL_CA || undefined, rejectUnauthorized: true }
     : undefined,
-  max: 10,
+  max: poolMax,
   idleTimeoutMillis: 30_000,
-  connectionTimeoutMillis: 15_000,
+  connectionTimeoutMillis,
   keepAlive: true,
   keepAliveInitialDelayMillis: 10_000,
   statement_timeout: 20_000,
@@ -20,6 +30,7 @@ export const pool = new Pool({
 pool.on('error', (error) => {
   console.error('Unexpected idle PostgreSQL client error:', error.message);
 });
+
 export async function initDb() {
   await pool.query(`CREATE TABLE IF NOT EXISTS system_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
   CREATE TABLE IF NOT EXISTS users (telegram_id BIGINT PRIMARY KEY, first_name TEXT NOT NULL, username TEXT, points NUMERIC(14,3) NOT NULL DEFAULT 0 CHECK(points >= 0), energy INTEGER NOT NULL DEFAULT 1000 CHECK(energy >= 0 AND energy <= 1000), taps BIGINT NOT NULL DEFAULT 0 CHECK(taps >= 0), energy_reset_at TIMESTAMPTZ, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
@@ -75,6 +86,14 @@ export async function initDb() {
   CREATE TABLE IF NOT EXISTS task_claims (task_id TEXT NOT NULL REFERENCES task_configs(id) ON DELETE CASCADE, telegram_id BIGINT NOT NULL REFERENCES users(telegram_id) ON DELETE CASCADE, reward NUMERIC(14,2) NOT NULL, claimed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY(task_id, telegram_id));
   INSERT INTO task_configs(id,title,description,url,icon,reward,enabled) VALUES ('x-follow','Follow our X page','Follow the official Telegram Miner X account','https://x.com/','𝕏',10,FALSE),('telegram-join','Join our Telegram','Join the official Telegram community','https://t.me/','➤',10,FALSE),('youtube-watch','Watch community videos','Watch the latest community video','https://youtube.com/','▶',10,FALSE) ON CONFLICT(id) DO NOTHING;
   UPDATE task_configs SET enabled=TRUE WHERE reward > 0;
+
+  -- Indexes for the high-frequency dashboard, referral, and user-history queries.
+  CREATE INDEX IF NOT EXISTS users_updated_at_idx ON users(updated_at DESC);
+  CREATE INDEX IF NOT EXISTS users_referrer_updated_idx ON users(referred_by, updated_at DESC) WHERE referred_by IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS referral_rewards_referrer_created_idx ON referral_rewards(referrer_telegram_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS withdrawals_user_created_idx ON withdrawals(telegram_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS crypto_withdrawals_user_created_idx ON crypto_withdrawals(telegram_id, created_at DESC);
+  CREATE INDEX IF NOT EXISTS task_claims_user_claimed_idx ON task_claims(telegram_id, claimed_at DESC);
 `);
 }
 
