@@ -216,15 +216,17 @@ export default function App() {
   }, [initData]);
 
   useEffect(() => {
+    if (tab !== 'refer') return;
     request('/api/referral/public-config', initData).then(d => { if (typeof d.botUsername === 'string' && d.botUsername) setBotUsername(d.botUsername); }).catch(() => undefined);
-  }, [initData]);
+  }, [initData, tab]);
 
   useEffect(() => {
-    if (!initData) return;
+    if (!initData || tab !== 'refer') return;
     request('/api/referral/summary', initData).then(setReferral).catch(() => undefined);
-  }, [initData]);
+  }, [initData, tab]);
 
   useEffect(() => {
+    if (tab !== 'tasks') return;
     const storageKey = initData
       ? 'hyperliquid-task-claims-' + String(telegram?.initDataUnsafe?.user?.id || 'telegram')
       : 'hyperliquid-preview-task-claims';
@@ -242,10 +244,10 @@ export default function App() {
       ...task,
       claimed: task.claimed || locallyConfirmed.includes(String(task.id))
     }))));
-  }, [initData]);
+  }, [initData, tab]);
 
   useEffect(() => {
-    if (!initData) return;
+    if (!initData || (tab !== 'wallet' && !walletOpen)) return;
     request('/api/crypto/summary', initData)
       .then((d) => {
         const withdrawable = Number(d.balances?.find((b: { asset: string }) => b.asset === 'ETH')?.balance || '0');
@@ -253,7 +255,7 @@ export default function App() {
         setEthBalance((withdrawable + promotional).toFixed(2));
       })
       .catch(() => undefined);
-  }, [initData]);
+  }, [initData, tab, walletOpen]);
 
   useEffect(() => {
     if (pendingTaps.current === 0 && !tapInFlight.current) visibleEnergy.current = profile.energy;
