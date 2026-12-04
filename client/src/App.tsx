@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
-import Admin from './Admin';
-import CryptoWallet from './CryptoWallet';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+const Admin = lazy(() => import('./Admin'));
+const CryptoWallet = lazy(() => import('./CryptoWallet'));
 
 type Profile = { id: string; firstName: string; username?: string; avatarUrl?: string; points: number; energy: number; maxEnergy: number; taps: number; resetAt?: string | null };
 type Tab = 'refer' | 'tasks' | 'tap' | 'wallet';
@@ -24,7 +24,7 @@ function Icon({ name }: { name: string }) {
   return <span className="nav-icon" aria-hidden="true">{paths[name] || '✦'}</span>;
 }
 export default function App() {
-  if (window.location.pathname === '/admin') return <Admin />;
+  if (window.location.pathname === '/admin') return <Suspense fallback={<main className="admin-dashboard"><div className="admin-empty">Loading secure dashboard…</div></main>}><Admin /></Suspense>;
   const initData = telegram?.initData || '';
   const [profileReady, setProfileReady] = useState(!initData);
   const [profileLoadError, setProfileLoadError] = useState(false);
@@ -143,12 +143,8 @@ export default function App() {
         controller.signal.addEventListener('abort', abortAttempt, { once: true });
         const timeout = window.setTimeout(() => attemptController.abort(), 65000);
         try {
-          // Wake a sleeping Render instance and verify its database connection
-          // before requesting the authenticated user profile.
-          const health = await fetch(`${API}/health`, { signal: attemptController.signal, cache: 'no-store' });
-          if (!health.ok) throw new Error(`API health check failed (${health.status})`);
-          const healthData = await health.json().catch(() => ({}));
-          if (healthData?.ok !== true) throw new Error('API database is not ready yet');
+          // The authenticated profile endpoint wakes the API and checks its database.
+          // Avoid a separate /health network round trip during startup.
           const data = await request('/api/me', initData, { signal: attemptController.signal });
           if (active && !controller.signal.aborted) {
             setProfile(data.profile);
@@ -408,7 +404,7 @@ export default function App() {
         <h1 className="page-heading">Mining Points Wallet</h1><section className="wallet-balance glass-card"><label>TOTAL BALANCE</label><strong>{profile.points.toLocaleString(undefined, { minimumFractionDigits: 3, maximumFractionDigits: 3 })} <span>HYPERLIQUID</span></strong><small>Virtual points · no fixed USD value</small></section>
         <p className="wallet-section-label">Your wallet</p>
         <div className="wallet-page-actions"><button className="secondary-btn" onClick={() => setWalletAction('deposit')}>↓ Deposit ETH</button><button className="blue-btn" onClick={() => setWalletAction('withdraw')}>↑ Withdraw to Hyperliquid</button></div>
-        <CryptoWallet initData={initData} isTelegram={isTelegram} onBalanceChange={setEthBalance} action={walletAction} onActionChange={setWalletAction} />
+        <Suspense fallback={<div className="task-disclaimer">Loading wallet…</div>}><CryptoWallet initData={initData} isTelegram={isTelegram} onBalanceChange={setEthBalance} action={walletAction} onActionChange={setWalletAction} /></Suspense>
       </>}
       {notice && <div className="notice" role="status">{notice}<button onClick={()=>setNotice('')} aria-label="Dismiss">×</button></div>}
     </div>
@@ -421,7 +417,7 @@ export default function App() {
         <div className="wallet-modal-balance"><span>TOTAL BALANCE</span><strong>{ethBalance} <em>ETH</em></strong><small>Includes promotional credit · non-withdrawable</small></div>
         <div className="wallet-modal-actions"><button onClick={() => setWalletAction('deposit')}>↓<span>Deposit</span></button><button onClick={() => setWalletAction('withdraw')}>↑<span>Withdraw</span></button><button onClick={() => document.getElementById('eth-history')?.scrollIntoView({ behavior: 'smooth' })}>◷<span>History</span></button></div>
         <div className="wallet-modal-asset"><div className="crypto-asset-icon">Ξ</div><div><strong>Ethereum</strong><small>ETH</small></div><b>{ethBalance}<small>ETH</small></b></div>
-        <div className="wallet-modal-content"><CryptoWallet initData={initData} isTelegram={isTelegram} onBalanceChange={setEthBalance} action={walletAction} onActionChange={setWalletAction} /></div>
+        <div className="wallet-modal-content"><Suspense fallback={<div className="task-disclaimer">Loading wallet…</div>}><CryptoWallet initData={initData} isTelegram={isTelegram} onBalanceChange={setEthBalance} action={walletAction} onActionChange={setWalletAction} /></Suspense></div>
       </section>
     </div>}
   </main>;
