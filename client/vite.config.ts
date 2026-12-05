@@ -13,5 +13,20 @@ export default defineConfig({
     },
     allowedHosts: true,
   },
-  build: { sourcemap: false },
+  build: {
+    sourcemap: false,
+    // Split optional/heavy dependencies into separately cacheable bundles.
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return;
+          if (id.includes('@walletconnect') || id.includes('@reown') || id.includes('viem')) return 'wallet-connect';
+          if (id.includes('/react/') || id.includes('/react-dom/') || id.includes('/scheduler/')) return 'react-vendor';
+          if (id.includes('/qrcode/')) return 'qr-code';
+          return 'vendor';
+        },
+      },
+    },
+    chunkSizeWarningLimit: 600,
+  },
 });
